@@ -1,0 +1,554 @@
+name: build
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: mkdir mod
+      - name: write mod files
+        working-directory: mod
+        run: |
+          cat > 'build.gradle' <<'END_OF_FILE'
+          plugins {
+              id 'net.fabricmc.fabric-loom' version '1.20-SNAPSHOT'
+          }
+
+          version = '1.0.0'
+          group = 'ametist'
+
+          dependencies {
+              minecraft 'com.mojang:minecraft:26.4.1'
+              implementation 'net.fabricmc:fabric-loader:0.20.1'
+              implementation 'net.fabricmc.fabric-api:fabric-api:0.170.1+26.4.1'
+          }
+
+          tasks.withType(JavaCompile).configureEach {
+              options.release = 25
+              options.encoding = 'UTF-8'
+          }
+          END_OF_FILE
+          cat > 'gradle.properties' <<'END_OF_FILE'
+          org.gradle.jvmargs=-Xmx2G
+          END_OF_FILE
+          cat > 'settings.gradle' <<'END_OF_FILE'
+          pluginManagement {
+              repositories {
+                  maven {
+                      name = 'Fabric'
+                      url = 'https://maven.fabricmc.net/'
+                  }
+                  gradlePluginPortal()
+              }
+          }
+          rootProject.name = 'ametist'
+          END_OF_FILE
+          mkdir -p 'src/main/java/ametist'
+          cat > 'src/main/java/ametist/AmetistClient.java' <<'END_OF_FILE'
+          package ametist;
+
+          import java.util.List;
+
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.gui.components.AbstractWidget;
+          import net.minecraft.client.gui.components.PlayerSkinWidget;
+          import net.minecraft.client.gui.screens.PauseScreen;
+          import net.minecraft.client.gui.screens.Screen;
+          import net.minecraft.client.gui.screens.options.SkinCustomizationScreen;
+          import net.minecraft.client.gui.screens.options.SoundOptionsScreen;
+          import net.minecraft.client.gui.screens.options.controls.ControlsScreen;
+          import net.minecraft.world.item.ItemStack;
+          import net.minecraft.world.item.Items;
+
+          import net.fabricmc.api.ClientModInitializer;
+          import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
+          import net.fabricmc.fabric.api.client.screen.v1.Screens;
+
+          public final class AmetistClient implements ClientModInitializer {
+              private static final int PANEL = 110;
+              private static boolean panelHidden;
+              private static boolean figureHidden;
+
+              @Override
+              public void onInitializeClient() {
+                  Notes.load();
+                  ScreenEvents.AFTER_INIT.register((client, screen, width, height) -> {
+                      if (screen instanceof PauseScreen pause && pause.showsPauseMenu()) {
+                          addPanel(client, screen, height);
+                      }
+                  });
+              }
+
+              private static void addPanel(Minecraft client, Screen screen, int height) {
+                  List<AbstractWidget> widgets = Screens.getWidgets(screen);
+                  if (panelHidden) {
+                      widgets.add(new PurpleButton(4, 4, 20, 20, ">>", () -> {
+                          panelHidden = false;
+                          client.gui.setScreen(new PauseScreen(true));
+                      }));
+                      return;
+                  }
+
+                  ScreenEvents.afterBackground(screen).register((s, graphics) -> {
+                      graphics.fill(0, 0, PANEL, s.height, 0xF0231238);
+                      graphics.fill(PANEL, 0, PANEL + 2, s.height, 0xFFB44CFF);
+                      graphics.fill(5, 4, PANEL - 5, 18, 0xFFB44CFF);
+                      graphics.fill(6, 5, PANEL - 6, 17, 0xFF1C0F2E);
+                      graphics.centeredText(client.font, "Аметист", PANEL / 2, 7, 0xFFF0E6FF);
+                  });
+
+                  // шесть иконок: два ряда по три
+                  widgets.add(new PurpleButton(19, 22, new ItemStack(Items.PLAYER_HEAD), "Мой профиль",
+                          () -> openProfile(client, screen)));
+                  widgets.add(new PurpleButton(44, 22, new ItemStack(Items.LEATHER_CHESTPLATE), "Настройка скина",
+                          () -> client.gui.setScreen(new SkinCustomizationScreen(screen, client.options))));
+                  widgets.add(new PurpleButton(69, 22, new ItemStack(Items.BOOK), "Энциклопедия",
+                          () -> client.gui.setScreen(new PeopleScreen(screen, null))));
+                  widgets.add(new PurpleButton(19, 47, new ItemStack(Items.NOTE_BLOCK), "Звуки",
+                          () -> client.gui.setScreen(new SoundOptionsScreen(screen, client.options))));
+                  widgets.add(new PurpleButton(44, 47, new ItemStack(Items.CRAFTING_TABLE), "Управление",
+                          () -> client.gui.setScreen(new ControlsScreen(screen, client.options))));
+                  widgets.add(new PurpleButton(69, 47, new ItemStack(Items.POPPY), "Заметки об игроках",
+                          () -> client.gui.setScreen(new PeopleScreen(screen, null))));
+
+                  // мой персонаж посередине панели, его можно вращать мышью
+                  int top = 72;
+                  int bottom = height - 96;
+                  if (!figureHidden && client.player != null && bottom - top >= 30) {
+                      int figureHeight = Math.min(bottom - top, 110);
+                      PlayerSkinWidget figure = new PlayerSkinWidget(70, figureHeight, client.getEntityModels(),
+                              () -> client.player.getSkin());
+                      figure.setPosition((PANEL - 70) / 2, top + (bottom - top - figureHeight) / 2);
+                      widgets.add(figure);
+                  }
+
+                  int y = height - 92;
+                  widgets.add(new PurpleButton(6, y, PANEL - 12, 16, "Энциклопедия",
+                          () -> client.gui.setScreen(new PeopleScreen(screen, null))));
+                  widgets.add(new PurpleButton(6, y + 18, PANEL - 12, 16, "На спавн", () -> {
+                      client.gui.setScreen(null);
+                      client.getConnection().sendCommand("spawn");
+                  }));
+                  widgets.add(new PurpleButton(6, y + 36, PANEL - 12, 16, "Мой профиль",
+                          () -> openProfile(client, screen)));
+                  widgets.add(new PurpleButton(6, y + 54, PANEL - 12, 16, "Чистый экран", () -> {
+                      panelHidden = true;
+                      client.gui.setScreen(new PauseScreen(true));
+                  }));
+                  widgets.add(new PurpleButton(6, y + 72, PANEL - 12, 16, "Настройки мода", () -> {
+                      figureHidden = !figureHidden;
+                      client.gui.setScreen(new PauseScreen(true));
+                  }));
+              }
+
+              private static void openProfile(Minecraft client, Screen parent) {
+                  String name = client.player.getGameProfile().name();
+                  Notes.Person me = Notes.find(name);
+                  if (me == null) {
+                      me = new Notes.Person();
+                      me.name = name;
+                      me.uuid = client.player.getUUID().toString();
+                      Notes.PEOPLE.add(me);
+                      Notes.save();
+                  }
+                  client.gui.setScreen(new PeopleScreen(parent, me));
+              }
+          }
+          END_OF_FILE
+          mkdir -p 'src/main/java/ametist'
+          cat > 'src/main/java/ametist/Notes.java' <<'END_OF_FILE'
+          package ametist;
+
+          import java.io.IOException;
+          import java.nio.charset.StandardCharsets;
+          import java.nio.file.Files;
+          import java.nio.file.Path;
+          import java.nio.file.StandardCopyOption;
+          import java.util.ArrayList;
+          import java.util.List;
+
+          import com.google.gson.Gson;
+          import com.google.gson.GsonBuilder;
+          import com.google.gson.reflect.TypeToken;
+          import net.fabricmc.loader.api.FabricLoader;
+          import org.slf4j.Logger;
+          import org.slf4j.LoggerFactory;
+
+          /** Список людей и заметки. Файл: config/ametist_notes.json */
+          final class Notes {
+              static final class Person {
+                  String name;
+                  String uuid;
+                  String title = "";
+                  String[] bubbles = {"", "", "", ""};
+              }
+
+              private static final Logger LOG = LoggerFactory.getLogger("ametist");
+              private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+              private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("ametist_notes.json");
+              static final List<Person> PEOPLE = new ArrayList<>();
+
+              static void load() {
+                  if (!Files.exists(FILE)) {
+                      return;
+                  }
+                  try {
+                      List<Person> list = GSON.fromJson(Files.readString(FILE, StandardCharsets.UTF_8),
+                              new TypeToken<List<Person>>() { }.getType());
+                      if (list != null) {
+                          PEOPLE.addAll(list);
+                      }
+                  } catch (Exception e) {
+                      LOG.error("Не удалось прочитать заметки", e);
+                      try {
+                          // сохраняем повреждённый файл, чтобы не затереть заметки
+                          Files.copy(FILE, FILE.resolveSibling("ametist_notes.broken.json"), StandardCopyOption.REPLACE_EXISTING);
+                      } catch (IOException ignored) {
+                          LOG.error("Не удалось сделать копию заметок");
+                      }
+                  }
+              }
+
+              static void save() {
+                  try {
+                      Files.writeString(FILE, GSON.toJson(PEOPLE), StandardCharsets.UTF_8);
+                  } catch (IOException e) {
+                      LOG.error("Не удалось сохранить заметки", e);
+                  }
+              }
+
+              static Person find(String name) {
+                  for (Person p : PEOPLE) {
+                      if (p.name.equalsIgnoreCase(name)) {
+                          return p;
+                      }
+                  }
+                  return null;
+              }
+          }
+          END_OF_FILE
+          mkdir -p 'src/main/java/ametist'
+          cat > 'src/main/java/ametist/PeopleScreen.java' <<'END_OF_FILE'
+          package ametist;
+
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.Locale;
+          import java.util.UUID;
+
+          import net.minecraft.client.gui.GuiGraphicsExtractor;
+          import net.minecraft.client.gui.components.EditBox;
+          import net.minecraft.client.gui.components.MultiLineEditBox;
+          import net.minecraft.client.gui.components.PlayerSkinWidget;
+          import net.minecraft.client.gui.screens.Screen;
+          import net.minecraft.client.multiplayer.PlayerInfo;
+          import net.minecraft.client.resources.DefaultPlayerSkin;
+          import net.minecraft.network.chat.Component;
+          import net.minecraft.world.entity.player.PlayerSkin;
+
+          /** Слева список людей, справа персонаж и четыре заметки вокруг него. */
+          class PeopleScreen extends Screen {
+              private static final int[] COLORS = {0xFFFF4040, 0xFF4A90FF, 0xFFB01E3C, 0xFFF2C40F, 0xFFFF8C1A};
+              private static final String[] HINTS = {"Цитата...", "Характеристики...", "Любимый предмет...", "Совет или заметка..."};
+              private static final int LEFT = 8;
+              private static final int LIST = 120;
+
+              private final Screen parent;
+              private Notes.Person selected;
+              private String search = "";
+              private int scroll;
+
+              PeopleScreen(Screen parent, Notes.Person selected) {
+                  super(Component.literal("Энциклопедия"));
+                  this.parent = parent;
+                  this.selected = selected != null ? selected
+                          : Notes.PEOPLE.isEmpty() ? null : Notes.PEOPLE.get(0);
+              }
+
+              @Override
+              protected void init() {
+                  EditBox searchBox = new EditBox(font, LEFT + 4, 12, LIST - 8, 16, Component.literal("Поиск"));
+                  searchBox.setMaxLength(16);
+                  searchBox.setHint(Component.literal("поиск или ник..."));
+                  searchBox.setValue(search);
+                  searchBox.setResponder(value -> {
+                      search = value;
+                      scroll = 0;
+                      rebuildWidgets();
+                  });
+                  addRenderableWidget(searchBox);
+                  setFocused(searchBox);
+
+                  addList();
+
+                  addRenderableWidget(new PurpleButton(LEFT + 4, height - 28, 54, 18, "В меню", this::onClose));
+                  addRenderableWidget(new PurpleButton(LEFT + 62, height - 28, 54, 18, "+ Добавить", this::addTyped));
+
+                  if (selected != null) {
+                      addProfile();
+                  }
+              }
+
+              private void addList() {
+                  String query = search.trim().toLowerCase(Locale.ROOT);
+                  List<PurpleButton> rows = new ArrayList<>();
+
+                  for (int i = 0; i < Notes.PEOPLE.size(); i++) {
+                      Notes.Person p = Notes.PEOPLE.get(i);
+                      if (p.name.toLowerCase(Locale.ROOT).contains(query)) {
+                          PurpleButton row = new PurpleButton(LEFT + 4, 0, LIST - 8, 18, p.name, () -> {
+                              Notes.save();
+                              selected = p;
+                              rebuildWidgets();
+                          });
+                          row.textColor = COLORS[i % COLORS.length];
+                          row.selected = p == selected;
+                          rows.add(row);
+                      }
+                  }
+
+                  // игроки на сервере, которых ещё нет в списке
+                  if (!query.isEmpty() && minecraft.getConnection() != null) {
+                      for (PlayerInfo info : minecraft.getConnection().getOnlinePlayers()) {
+                          String name = info.getProfile().name();
+                          if (name.toLowerCase(Locale.ROOT).contains(query) && Notes.find(name) == null) {
+                              rows.add(new PurpleButton(LEFT + 4, 0, LIST - 8, 18, "+ " + name,
+                                      () -> add(name, info.getProfile().id().toString())));
+                          }
+                      }
+                  }
+
+                  int visible = Math.max(1, (height - 68) / 20);
+                  scroll = Math.max(0, Math.min(scroll, rows.size() - visible));
+                  for (int i = scroll; i < Math.min(rows.size(), scroll + visible); i++) {
+                      PurpleButton row = rows.get(i);
+                      row.setY(34 + (i - scroll) * 20);
+                      addRenderableWidget(row);
+                  }
+              }
+
+              private void addTyped() {
+                  String name = search.trim();
+                  if (name.isEmpty()) {
+                      return;
+                  }
+                  String uuid = null;
+                  PlayerInfo info = online(name);
+                  if (info != null) {
+                      name = info.getProfile().name();
+                      uuid = info.getProfile().id().toString();
+                  }
+                  add(name, uuid);
+              }
+
+              private void add(String name, String uuid) {
+                  Notes.Person p = Notes.find(name);
+                  if (p == null) {
+                      p = new Notes.Person();
+                      p.name = name;
+                      p.uuid = uuid;
+                      Notes.PEOPLE.add(p);
+                      Notes.save();
+                  }
+                  selected = p;
+                  search = "";
+                  rebuildWidgets();
+              }
+
+              private PlayerInfo online(String name) {
+                  if (minecraft.getConnection() == null) {
+                      return null;
+                  }
+                  for (PlayerInfo info : minecraft.getConnection().getOnlinePlayers()) {
+                      if (info.getProfile().name().equalsIgnoreCase(name)) {
+                          return info;
+                      }
+                  }
+                  return null;
+              }
+
+              private PlayerSkin skin(Notes.Person p) {
+                  PlayerInfo info = online(p.name);
+                  if (info != null) {
+                      return info.getSkin();
+                  }
+                  return DefaultPlayerSkin.get(p.uuid == null ? new UUID(0, p.name.hashCode()) : UUID.fromString(p.uuid));
+              }
+
+              private void addProfile() {
+                  Notes.Person p = selected;
+                  int x = LEFT + LIST + 12;
+                  int right = width - 12;
+                  int boxWidth = Math.max(70, (right - x - 80) / 2);
+                  int boxHeight = Math.min(64, (height - 80) / 2);
+
+                  EditBox title = new EditBox(font, x, 30, Math.min(160, right - x - 60), 14, Component.literal("Звание"));
+                  title.setMaxLength(60);
+                  title.setHint(Component.literal("звание..."));
+                  title.setValue(p.title);
+                  title.setResponder(value -> p.title = value);
+                  addRenderableWidget(title);
+
+                  addRenderableWidget(new PurpleButton(right - 52, 12, 52, 16, "Удалить", () -> {
+                      Notes.PEOPLE.remove(p);
+                      Notes.save();
+                      selected = Notes.PEOPLE.isEmpty() ? null : Notes.PEOPLE.get(0);
+                      rebuildWidgets();
+                  }));
+
+                  for (int i = 0; i < 4; i++) {
+                      int index = i;
+                      int bx = i % 2 == 0 ? x : right - boxWidth;
+                      int by = i < 2 ? 50 : height - 14 - boxHeight;
+                      MultiLineEditBox box = MultiLineEditBox.builder()
+                              .setX(bx)
+                              .setY(by)
+                              .setPlaceholder(Component.literal(HINTS[i]))
+                              .build(font, boxWidth, boxHeight, Component.literal(HINTS[i]));
+                      box.setCharacterLimit(300);
+                      box.setValue(p.bubbles[i]);
+                      box.setValueListener(value -> p.bubbles[index] = value);
+                      addRenderableWidget(box);
+                  }
+
+                  int figureHeight = Math.min(140, height - 90);
+                  PlayerSkinWidget figure = new PlayerSkinWidget(70, figureHeight, minecraft.getEntityModels(), () -> skin(p));
+                  figure.setPosition(x + (right - x - 70) / 2, (height - figureHeight) / 2 + 10);
+                  addRenderableWidget(figure);
+              }
+
+              @Override
+              public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+                  if (mouseX < LEFT + LIST && scrollY != 0) {
+                      scroll -= (int) Math.signum(scrollY);
+                      rebuildWidgets();
+                      return true;
+                  }
+                  return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
+              }
+
+              @Override
+              public void extractBackground(GuiGraphicsExtractor graphics) {
+                  super.extractBackground(graphics);
+                  panel(graphics, LEFT, 6, LEFT + LIST, height - 6);
+                  panel(graphics, LEFT + LIST + 6, 6, width - 6, height - 6);
+              }
+
+              private void panel(GuiGraphicsExtractor graphics, int x1, int y1, int x2, int y2) {
+                  graphics.fill(x1, y1, x2, y2, 0xFFB44CFF);
+                  graphics.fill(x1 + 1, y1 + 1, x2 - 1, y2 - 1, 0xF0231238);
+              }
+
+              @Override
+              public void extractRenderState(GuiGraphicsExtractor graphics) {
+                  super.extractRenderState(graphics);
+                  int x = LEFT + LIST + 12;
+                  if (selected == null) {
+                      graphics.text(font, "Введите ник слева и нажмите «+ Добавить»", x, 16, 0xFFF0E6FF, true);
+                  } else {
+                      int color = COLORS[Math.max(0, Notes.PEOPLE.indexOf(selected)) % COLORS.length];
+                      String status = online(selected.name) != null ? "  (на сервере)" : "  (не в сети)";
+                      graphics.text(font, selected.name + status, x, 16, color, true);
+                  }
+              }
+
+              @Override
+              public void removed() {
+                  Notes.save();
+              }
+
+              @Override
+              public void onClose() {
+                  minecraft.gui.setScreen(parent);
+              }
+          }
+          END_OF_FILE
+          mkdir -p 'src/main/java/ametist'
+          cat > 'src/main/java/ametist/PurpleButton.java' <<'END_OF_FILE'
+          package ametist;
+
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.gui.GuiGraphicsExtractor;
+          import net.minecraft.client.gui.components.AbstractButton;
+          import net.minecraft.client.gui.components.Tooltip;
+          import net.minecraft.client.gui.narration.NarrationElementOutput;
+          import net.minecraft.client.input.InputWithModifiers;
+          import net.minecraft.network.chat.Component;
+          import net.minecraft.world.item.ItemStack;
+
+          /** Кнопка в фиолетовом стиле: с текстом или с иконкой предмета. */
+          class PurpleButton extends AbstractButton {
+              private final ItemStack icon;
+              private final Runnable action;
+              boolean selected;
+              int textColor = 0xFFF0E6FF;
+
+              PurpleButton(int x, int y, int width, int height, String text, Runnable action) {
+                  super(x, y, width, height, Component.literal(text));
+                  this.icon = null;
+                  this.action = action;
+              }
+
+              PurpleButton(int x, int y, ItemStack icon, String hint, Runnable action) {
+                  super(x, y, 22, 22, Component.literal(hint));
+                  this.icon = icon;
+                  this.action = action;
+                  setTooltip(Tooltip.create(Component.literal(hint)));
+              }
+
+              @Override
+              protected void extractContents(GuiGraphicsExtractor graphics) {
+                  int x = getX();
+                  int y = getY();
+                  int border = isHovered() ? 0xFFE0B0FF : 0xFF8A3FE8;
+                  graphics.fill(x, y, x + width, y + height, border);
+                  graphics.fill(x + 1, y + 1, x + width - 1, y + height - 1, selected ? 0xFF6D28D9 : 0xFF3A1D5C);
+                  if (icon != null) {
+                      graphics.item(icon, x + 3, y + 3);
+                  } else {
+                      graphics.centeredText(Minecraft.getInstance().font, getMessage(),
+                              x + width / 2, y + (height - 8) / 2, textColor);
+                  }
+              }
+
+              @Override
+              public void onPress(InputWithModifiers input) {
+                  action.run();
+              }
+
+              @Override
+              protected void updateWidgetNarration(NarrationElementOutput output) {
+                  defaultButtonNarrationText(output);
+              }
+          }
+          END_OF_FILE
+          mkdir -p 'src/main/resources'
+          cat > 'src/main/resources/fabric.mod.json' <<'END_OF_FILE'
+          {
+            "schemaVersion": 1,
+            "id": "ametist",
+            "version": "1.0.0",
+            "name": "Ametist",
+            "description": "Фиолетовое меню паузы и заметки об игроках",
+            "environment": "client",
+            "entrypoints": { "client": ["ametist.AmetistClient"] },
+            "depends": {
+              "fabricloader": ">=0.20.1",
+              "minecraft": "~26.4.1",
+              "java": ">=25",
+              "fabric-api": "*"
+            }
+          }
+          END_OF_FILE
+      - uses: actions/setup-java@v5
+        with:
+          java-version: '25'
+          distribution: 'microsoft'
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: '9.9.4'
+      - run: gradle build --stacktrace
+        working-directory: mod
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ametist-mod
+          path: mod/build/libs/
